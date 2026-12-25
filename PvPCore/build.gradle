@@ -1,6 +1,7 @@
 plugins {
     id 'java'
     id 'io.papermc.paperweight.userdev' version '2.0.0-beta.24'
+    id 'io.github.goooler.shadow' version '8.1.8'
 }
 
 group = 'com.pvpcore'
@@ -24,12 +25,32 @@ dependencies {
     // Paper 1.21.11 development bundle (includes paper-api)
     paperweight.paperDevBundle('1.21.11-R0.1-SNAPSHOT')
 
+    // Persistence (bundled into plugin jar)
+    implementation 'com.zaxxer:HikariCP:7.1.0'
+    implementation 'org.xerial:sqlite-jdbc:3.55.0.0'
+    implementation 'org.flywaydb:flyway-core:13.15.0'
+
     testImplementation 'org.junit.jupiter:junit-jupiter:5.14.5'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 // Paper 1.21.11 ships a Mojang-mapped runtime: no Spigot reobfuscation step required.
 paperweight.reobfArtifactConfiguration = io.papermc.paperweight.userdev.ReobfArtifactConfiguration.getMOJANG_PRODUCTION()
+
+processResources {
+    filesMatching('plugin.yml') {
+        expand(version: project.version)
+    }
+}
+
+tasks.named('shadowJar') {
+    archiveClassifier.set('')
+    mergeServiceFiles()
+}
+
+tasks.named('build') {
+    dependsOn tasks.named('shadowJar')
+}
 
 tasks.named('test') {
     useJUnitPlatform()

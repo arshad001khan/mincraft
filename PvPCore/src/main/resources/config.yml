@@ -1,0 +1,38 @@
+# PvPCore configuration (Stage 3 foundation)
+config-version: 1
+
+messages:
+  prefix: "<gold>[PvPCore]</gold> "
+
+database:
+  # Path relative to the plugin data folder
+  file: "pvpcore.db"
+  pool-size: 3
+  async-queue-size: 4096
+
+match:
+  countdown-seconds: 5
+  default-time-limit-seconds: 300
+
+rating:
+  # Configurable ELO parameters (used by RankingManager in later stages)
+  starting-rating: 1000
+  k-factor: 32
+  provisional-matches: 10
+  provisional-k-factor: 64
+  team-rating-mode: MEAN
+  min-ranked-duration-seconds: 15
+  rematch-cooldown-seconds: 120
+  tier-thresholds:
+    BRONZE: 0
+    SILVER: 800
+    GOLD: 1000
+    PLATINUM: 1200
+    DIAMOND: 1400
+    MASTER: 1600
+
+integration:
+  old-combat-mechanics: true
+  grim-ac: true
+  luck-perms: true
+  placeholder-api: false

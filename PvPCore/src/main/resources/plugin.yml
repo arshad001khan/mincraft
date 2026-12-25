@@ -1,0 +1,20 @@
+name: PvPCore
+version: '${version}'
+main: com.pvpcore.PvPCorePlugin
+api-version: '1.21'
+description: Competitive PvP core plugin for Paper 1.21.11
+author: arshad001khan
+
+permissions:
+  pvpcore.admin:
+    description: Full administrative access to PvPCore
+    default: op
+  pvpcore.admin.reload:
+    description: Reload PvPCore configuration
+    default: op
+  pvpcore.admin.debug:
+    description: View internal diagnostics
+    default: op
+  pvpcore.stats:
+    description: View player statistics
+    default: true
