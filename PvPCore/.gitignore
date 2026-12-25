@@ -1,6 +1,7 @@
 # Gradle
 .gradle/
 build/
+logs/
 !gradle/wrapper/gradle-wrapper.jar
 
 # IDE
