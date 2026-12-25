@@ -15,6 +15,24 @@ permissions:
   pvpcore.admin.debug:
     description: View internal diagnostics
     default: op
+  pvpcore.queue:
+    description: Join and leave matchmaking queues
+    default: true
+  pvpcore.duel:
+    description: Send and respond to private duel challenges
+    default: true
+  pvpcore.party:
+    description: Create and manage parties
+    default: true
+  pvpcore.kit:
+    description: Select kits
+    default: true
   pvpcore.stats:
     description: View player statistics
+    default: true
+  pvpcore.leaderboard:
+    description: View leaderboards
+    default: true
+  pvpcore.leave:
+    description: Forfeit or leave the current match
     default: true

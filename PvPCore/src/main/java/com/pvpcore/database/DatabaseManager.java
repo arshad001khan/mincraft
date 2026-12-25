@@ -118,6 +118,10 @@ public final class DatabaseManager {
         return running;
     }
 
+    HikariDataSource dataSource() {
+        return dataSource;
+    }
+
     public int pendingTasks() {
         return asyncExecutor == null ? 0 : asyncExecutor.getQueue().size();
     }

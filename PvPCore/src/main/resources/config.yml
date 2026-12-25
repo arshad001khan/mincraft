@@ -36,3 +36,7 @@ integration:
   grim-ac: true
   luck-perms: true
   placeholder-api: false
+  # Must match modesets defined in OldCombatMechanics config.yml
+  ocm-modesets:
+    LEGACY_1_8: "old"
+    MODERN_1_9: "new"
