@@ -1,0 +1,30 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# Paper server runtime (never commit server jars, worlds, or secrets)
+run/
+server/
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local environment / secrets
+.env
+*.env
+secrets/
+*.pem
+*.key
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store

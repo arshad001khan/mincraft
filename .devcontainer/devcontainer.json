@@ -1,0 +1,21 @@
+{
+  "name": "PvPCore - Paper 1.21.11 / JDK 21",
+  "image": "mcr.microsoft.com/devcontainers/java:1-21-bookworm",
+  "workspaceFolder": "/workspaces/mincraft/PvPCore",
+  "forwardPorts": [25565],
+  "portsAttributes": {
+    "25565": {
+      "label": "Minecraft Java (TCP reachability must be verified)",
+      "onAutoForward": "notify"
+    }
+  },
+  "postCreateCommand": "java -version && ./gradlew --version",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "vscjava.vscode-java-pack"
+      ]
+    }
+  },
+  "remoteUser": "vscode"
+}
