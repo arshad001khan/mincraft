@@ -19,7 +19,7 @@
       "onAutoForward": "notify"
     }
   },
-  "postCreateCommand": "cd /workspaces/mincraft/PvPCore && java -version && ./gradlew --version",
+  "postCreateCommand": "if ! java -version 2>&1 | grep -q '\"21\\.'; then if command -v apk >/dev/null 2>&1; then sudo apk add --no-cache openjdk21; elif command -v apt-get >/dev/null 2>&1; then sudo apt-get update && sudo apt-get install -y openjdk-21-jdk; fi; fi; cd /workspaces/mincraft/PvPCore && java -version && ./gradlew --version",
   "customizations": {
     "vscode": {
       "extensions": [
