@@ -2,6 +2,11 @@
   "name": "PvPCore - Paper 1.21.11 / JDK 21",
   "image": "mcr.microsoft.com/devcontainers/java:1-21-bookworm",
   "features": {
+    "ghcr.io/devcontainers/features/java:1": {
+      "version": "21",
+      "jdkDistro": "tem",
+      "installGradle": false
+    },
     "ghcr.io/devcontainers/features/sshd:1": {
       "version": "latest"
     }
@@ -14,7 +19,7 @@
       "onAutoForward": "notify"
     }
   },
-  "postCreateCommand": "java -version && ./gradlew --version",
+  "postCreateCommand": "cd /workspaces/mincraft/PvPCore && java -version && ./gradlew --version",
   "customizations": {
     "vscode": {
       "extensions": [
