@@ -30,6 +30,11 @@ public final class ArenaValidator {
     }
 
     public static ValidationResult validate(ArenaDefinition arena, boolean legacyCrystalEnabled) {
+        return validate(arena, legacyCrystalEnabled, 2);
+    }
+
+    public static ValidationResult validate(ArenaDefinition arena, boolean legacyCrystalEnabled,
+                                            int ffaMinimumSpawns) {
         List<String> errors = new ArrayList<>();
         String prefix = "arena '" + arena.id() + "': ";
 
@@ -92,6 +97,11 @@ public final class ArenaValidator {
                 && !legacyCrystalEnabled) {
             errors.add(prefix + "Legacy Crystal PvP is disabled by default and requires independent verification");
         }
+        if (arena.supportedFormats() != null && arena.supportedFormats().contains(ArenaFormat.FFA)
+                && arena.spawns() != null && arena.spawns().size() < Math.max(2, ffaMinimumSpawns)) {
+            errors.add(prefix + "FFA arena requires at least " + Math.max(2, ffaMinimumSpawns)
+                    + " spawn positions but has " + arena.spawns().size());
+        }
 
         return errors.isEmpty() ? ValidationResult.ok() : ValidationResult.fail(errors);
     }
@@ -122,7 +132,16 @@ public final class ArenaValidator {
     }
 
     public static boolean supports(ArenaDefinition arena, ArenaFormat format, int requiredSpawns) {
+        return supports(arena, format, requiredSpawns, 2);
+    }
+
+    public static boolean supports(ArenaDefinition arena, ArenaFormat format, int requiredSpawns,
+                                   int ffaMinimumSpawns) {
         if (!arena.enabled() || !arena.supports(format)) return false;
-        return arena.spawns() != null && arena.spawns().size() >= Math.max(format.requiredSpawns(), requiredSpawns);
+        if (arena.spawns() == null) return false;
+        int minimum = format == ArenaFormat.FFA
+                ? Math.max(format.requiredSpawns(), ffaMinimumSpawns)
+                : format.requiredSpawns();
+        return arena.spawns().size() >= Math.max(minimum, requiredSpawns);
     }
 }

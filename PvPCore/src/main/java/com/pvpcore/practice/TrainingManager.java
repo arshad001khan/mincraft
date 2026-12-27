@@ -76,7 +76,7 @@ public final class TrainingManager {
             return false;
         }
         kits.defaultKit(GameMode.PRACTICE, profile).ifPresent(kit -> kits.apply(player, kit));
-        player.teleport(arena.spawn(0, 0));
+        player.teleport(arena.definition().spawns().getFirst().toLocation());
         hits.put(player.getUniqueId(), 0);
         spawnTarget(player, arena, type);
         Messages.send(player, settings.prefix(),

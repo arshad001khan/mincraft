@@ -83,7 +83,7 @@ public final class ArenaManager {
                     a.getString("reset-policy", "DIFF_LOG"),
                     a.getBoolean("enabled", true));
             ArenaValidator.ValidationResult result = ArenaValidator.validate(
-                    def, settings.legacyCrystalEnabled());
+                    def, settings.legacyCrystalEnabled(), settings.ffaMinimumSpawns());
             if (!result.valid()) {
                 lastValidationErrors.addAll(result.errors());
                 result.errors().forEach(plugin.getLogger()::severe);
@@ -269,11 +269,12 @@ public final class ArenaManager {
     public synchronized Optional<ArenaInstance> allocate(ArenaFormat format, GameMode mode,
                                                           CombatProfile profile, int requiredSpawns) {
         for (ArenaDefinition def : definitions.values()) {
-            if (!ArenaValidator.supports(def, format, requiredSpawns)) continue;
+            if (!ArenaValidator.supports(def, format, requiredSpawns, settings.ffaMinimumSpawns())) continue;
             if (def.mode() != mode || def.combatProfile() != profile) continue;
             if (active.containsKey(def.id())) continue;
             if (Bukkit.getWorld(def.worldName()) == null) continue; // World unavailable
-            ArenaInstance instance = new ArenaInstance(def, settings.arenaResetBlocksPerTick());
+            ArenaInstance instance = new ArenaInstance(def, settings.arenaResetBlocksPerTick(),
+                    settings.ffaAllowSpawnReuse());
             active.put(def.id(), instance);
             return Optional.of(instance);
         }
@@ -284,12 +285,14 @@ public final class ArenaManager {
                                                           CombatProfile profile, int requiredSpawns) {
         ArenaDefinition def = definitions.get(arenaId);
         if (def == null || def.mode() != mode || def.combatProfile() != profile
-                || def.spawns().size() < requiredSpawns
+                || !ArenaValidator.supports(def, def.supportedFormats().iterator().next(),
+                        requiredSpawns, settings.ffaMinimumSpawns())
                 || !def.enabled() || active.containsKey(arenaId)
                 || Bukkit.getWorld(def.worldName()) == null) {
             return Optional.empty();
         }
-        ArenaInstance instance = new ArenaInstance(def, settings.arenaResetBlocksPerTick());
+        ArenaInstance instance = new ArenaInstance(def, settings.arenaResetBlocksPerTick(),
+                settings.ffaAllowSpawnReuse());
         active.put(arenaId, instance);
         return Optional.of(instance);
     }
@@ -352,13 +355,23 @@ public final class ArenaManager {
         private final int blocksPerTick;
         private final Map<Long, BlockData> originalBlocks = new HashMap<>();
         private final Set<UUID> participantIds = new HashSet<>();
+        private final Map<UUID, Integer> ffaReservations = new LinkedHashMap<>();
+        private final Set<Integer> reservedSpawnIndices = new HashSet<>();
         private final AtomicBoolean released = new AtomicBoolean(false);
+        private final boolean ffaAllowSpawnReuse;
+        private int ffaReuseCursor;
         private volatile UUID matchId;
         private volatile BukkitTask resetTask;
 
         public ArenaInstance(ArenaDefinition definition, int blocksPerTick) {
+            this(definition, blocksPerTick, false);
+        }
+
+        public ArenaInstance(ArenaDefinition definition, int blocksPerTick,
+                             boolean ffaAllowSpawnReuse) {
             this.definition = definition;
             this.blocksPerTick = blocksPerTick;
+            this.ffaAllowSpawnReuse = ffaAllowSpawnReuse;
         }
 
         public ArenaDefinition definition() { return definition; }
@@ -386,6 +399,54 @@ public final class ArenaManager {
                         + "; requested index " + index);
             }
             return spawns.get(teamBase + index).toLocation();
+        }
+
+        /**
+         * Dedicated FFA allocator using ALL configured valid spawn positions without
+         * two-team partitioning. Reservations persist through respawns and are freed
+         * when the player leaves; reuse of occupied positions requires explicit config.
+         */
+        public synchronized Optional<Location> reserveFfaSpawn(UUID playerUuid) {
+            if (playerUuid == null) return Optional.empty();
+            Integer existing = ffaReservations.get(playerUuid);
+            if (existing != null) {
+                return Optional.of(definition.spawns().get(existing).toLocation());
+            }
+            List<SpawnPoint> spawns = definition.spawns();
+            if (spawns.isEmpty()) return Optional.empty();
+            for (int i = 0; i < spawns.size(); i++) {
+                if (!reservedSpawnIndices.contains(i)) {
+                    ffaReservations.put(playerUuid, i);
+                    reservedSpawnIndices.add(i);
+                    return Optional.of(spawns.get(i).toLocation());
+                }
+            }
+            if (!ffaAllowSpawnReuse) return Optional.empty();
+            int index = ffaReuseCursor++ % spawns.size();
+            ffaReservations.put(playerUuid, index);
+            return Optional.of(spawns.get(index).toLocation());
+        }
+
+        /** Reserved spawn for respawning, never an invalid or clamped index. */
+        public synchronized Optional<Location> ffaSpawnFor(UUID playerUuid) {
+            Integer index = ffaReservations.get(playerUuid);
+            return index == null ? Optional.empty()
+                    : Optional.of(definition.spawns().get(index).toLocation());
+        }
+
+        public synchronized void releaseFfaSpawn(UUID playerUuid) {
+            Integer index = ffaReservations.remove(playerUuid);
+            if (index != null && ffaReservations.values().stream().noneMatch(i -> i == index)) {
+                reservedSpawnIndices.remove(index);
+            }
+        }
+
+        public synchronized int ffaSpawnCapacity() {
+            return ffaAllowSpawnReuse ? Integer.MAX_VALUE : definition.spawns().size();
+        }
+
+        public synchronized int ffaReservationCount() {
+            return ffaReservations.size();
         }
 
         public boolean contains(Location location) {
@@ -426,6 +487,9 @@ public final class ArenaManager {
                 snapshot = new ArrayList<>(originalBlocks.entrySet());
                 originalBlocks.clear();
                 participantIds.clear();
+                ffaReservations.clear();
+                reservedSpawnIndices.clear();
+                ffaReuseCursor = 0;
             }
             if ("NONE".equalsIgnoreCase(definition.resetPolicy())) {
                 return;

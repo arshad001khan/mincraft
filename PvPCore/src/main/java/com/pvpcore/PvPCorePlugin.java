@@ -62,7 +62,7 @@ public final class PvPCorePlugin extends JavaPlugin {
             this.training = new TrainingManager(this, settings, arenas, kits, integration);
 
             getServer().getPluginManager().registerEvents(
-                    new PlayerLifecycleListener(players, ranking, statistics, integration, kits), this);
+                    new PlayerLifecycleListener(players, ranking, statistics), this);
             getServer().getPluginManager().registerEvents(
                     new MatchListener(this, settings, matches, matchmaking, parties, training), this);
 

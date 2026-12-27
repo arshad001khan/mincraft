@@ -18,6 +18,11 @@ match:
   arena-reset-blocks-per-tick: 250
   # Maximum active projectiles (including end crystals' explosions' entities) per arena
   max-projectiles-per-arena: 96
+  ffa:
+    # Minimum required valid spawn positions for an FFA arena (2..16)
+    minimum-spawns: 2
+    # Only when true may two active FFA players share a spawn after all positions are reserved
+    allow-spawn-reuse: false
 
 rating:
   starting-rating: 1000

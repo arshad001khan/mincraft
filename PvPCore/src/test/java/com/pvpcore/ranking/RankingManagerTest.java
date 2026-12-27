@@ -26,7 +26,7 @@ class RankingManagerTest {
 
     static ConfigurationManager.Settings testSettings(int minDurationSeconds, String teamMode) {
         return new ConfigurationManager.Settings(
-                "test.db", 2, 128, 5, 300, 250, 96,
+                "test.db", 2, 128, 5, 300, 250, 96, 2, false,
                 1000, 32, 10, 64, teamMode, minDurationSeconds, 120,
                 Map.of("BRONZE", 0, "SILVER", 800, "GOLD", 1000,
                         "PLATINUM", 1200, "DIAMOND", 1400, "MASTER", 1600),

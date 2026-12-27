@@ -1,7 +1,5 @@
 package com.pvpcore.listener;
 
-import com.pvpcore.integration.IntegrationAdapter;
-import com.pvpcore.kit.KitManager;
 import com.pvpcore.model.GameMode;
 import com.pvpcore.player.PlayerManager;
 import com.pvpcore.ranking.RankingManager;
@@ -16,17 +14,12 @@ public final class PlayerLifecycleListener implements Listener {
     private final PlayerManager players;
     private final RankingManager ranking;
     private final StatisticsManager statistics;
-    private final IntegrationAdapter integration;
-    private final KitManager kits;
 
     public PlayerLifecycleListener(PlayerManager players, RankingManager ranking,
-                                   StatisticsManager statistics, IntegrationAdapter integration,
-                                   KitManager kits) {
+                                   StatisticsManager statistics) {
         this.players = players;
         this.ranking = ranking;
         this.statistics = statistics;
-        this.integration = integration;
-        this.kits = kits;
     }
 
     @EventHandler
@@ -39,9 +32,8 @@ public final class PlayerLifecycleListener implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        var uuid = event.getPlayer().getUniqueId();
-        integration.forgetPlayer(uuid);
-        kits.forgetPlayer(uuid);
+        // Full match/kit/OCM cleanup is performed by MatchManager.handleQuit() via MatchListener;
+        // clearing OCM profiles here first would discard the previous modeset needed for restoration.
         players.handleQuit(event.getPlayer());
     }
 }

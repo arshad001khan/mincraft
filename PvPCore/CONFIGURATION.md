@@ -15,6 +15,8 @@ Target: Paper 1.21.11 / Java 21. All configuration files are generated on first 
 | `match.default-time-limit-seconds` | `300` | Match timeout (30–3600) |
 | `match.arena-reset-blocks-per-tick` | `250` | Per-tick block restore budget (10–5000) |
 | `match.max-projectiles-per-arena` | `96` | Projectile cap per active arena (8–1000) |
+| `match.ffa.minimum-spawns` | `2` | Minimum valid spawn positions required for an FFA arena (2–16) |
+| `match.ffa.allow-spawn-reuse` | `false` | Only when `true` may two active FFA players share a spawn after all positions are reserved; released positions are always reusable |
 | `rating.starting-rating` | `1000` | Initial ELO |
 | `rating.k-factor` | `32` | Standard K-factor |
 | `rating.provisional-matches` | `10` | Matches with boosted calibration K |
@@ -50,6 +52,8 @@ Each entry under `arenas.<id>` supports:
 | `spawns.<key>` | map | `world`, `x`, `y`, `z`, `yaw`, `pitch`; must be in bounds and match `world-name` |
 | `reset-policy` | enum | `DIFF_LOG` (bounded per-tick restore) or `NONE` |
 | `enabled` | bool | Disabled arenas are never allocated |
+
+FFA spawn allocation uses **all** configured valid spawn positions (no two-team partitioning), reserves a position per active participant, keeps the reservation through death/respawn, and releases it on leave, disconnect, or shutdown. Full arenas are rejected unless `allow-spawn-reuse` is explicitly enabled.
 
 Default generated arenas (14): 1v1 1.8 ×2, 1v1 1.9+ ×2, 2v2 1.8/1.9+, 4v4 1.8/1.9+, KitPvP 1.8/1.9+, Crystal 1.9+, Practice 1.8/1.9+, Combo training. **No legacy Crystal arena is generated.** All default bounds are 40×25×40 blocks spaced 60 blocks apart starting at `x=100, y=60..85, z=-20..20` in world `world`; spawns sit at `minX+5` (red) and `maxX-5` (blue), `y=64`.
 

@@ -30,7 +30,7 @@ class KitManagerTest {
     Path tempDir;
 
     private static ConfigurationManager.Settings settings() {
-        return new ConfigurationManager.Settings("db", 2, 128, 5, 300, 250, 96,
+        return new ConfigurationManager.Settings("db", 2, 128, 5, 300, 250, 96, 2, false,
                 1000, 32, 10, 64, "MEAN", 15, 120,
                 Map.of("BRONZE", 0, "SILVER", 800, "GOLD", 1000,
                         "PLATINUM", 1200, "DIAMOND", 1400, "MASTER", 1600),

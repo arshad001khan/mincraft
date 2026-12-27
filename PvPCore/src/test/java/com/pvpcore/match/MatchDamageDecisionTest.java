@@ -32,7 +32,7 @@ import static org.mockito.Mockito.*;
 @Tag("mock")
 class MatchDamageDecisionTest {
     private static ConfigurationManager.Settings settings() {
-        return new ConfigurationManager.Settings("db", 2, 128, 5, 300, 250, 96,
+        return new ConfigurationManager.Settings("db", 2, 128, 5, 300, 250, 96, 2, false,
                 1000, 32, 10, 64, "MEAN", 15, 120,
                 Map.of(), Map.of(), true, false,
                 Map.of("MODERN_1_9", "new", "LEGACY_1_8", "old"), "[PvPCore] ");

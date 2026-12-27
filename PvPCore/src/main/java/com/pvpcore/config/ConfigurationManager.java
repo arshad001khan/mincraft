@@ -38,6 +38,8 @@ public final class ConfigurationManager {
         int timeLimit = cfg.getInt("match.default-time-limit-seconds", 300);
         int resetBlocksPerTick = cfg.getInt("match.arena-reset-blocks-per-tick", 250);
         int maxProjectiles = cfg.getInt("match.max-projectiles-per-arena", 96);
+        int ffaMinimumSpawns = cfg.getInt("match.ffa.minimum-spawns", 2);
+        boolean ffaAllowSpawnReuse = cfg.getBoolean("match.ffa.allow-spawn-reuse", false);
 
         int startingRating = cfg.getInt("rating.starting-rating", 1000);
         int kFactor = cfg.getInt("rating.k-factor", 32);
@@ -58,6 +60,9 @@ public final class ConfigurationManager {
         }
         if (maxProjectiles < 8 || maxProjectiles > 1000) {
             errors.add("match.max-projectiles-per-arena must be between 8 and 1000");
+        }
+        if (ffaMinimumSpawns < 2 || ffaMinimumSpawns > 16) {
+            errors.add("match.ffa.minimum-spawns must be between 2 and 16");
         }
         if (startingRating < 0 || kFactor < 1 || kFactor > 128
                 || provisionalMatches < 0 || provisionalK < 1 || provisionalK > 128
@@ -121,7 +126,7 @@ public final class ConfigurationManager {
 
         this.settings = new Settings(
                 dbFile, poolSize, queueSize, countdown, timeLimit,
-                resetBlocksPerTick, maxProjectiles,
+                resetBlocksPerTick, maxProjectiles, ffaMinimumSpawns, ffaAllowSpawnReuse,
                 startingRating, kFactor, provisionalMatches, provisionalK,
                 teamMode.toUpperCase(Locale.ROOT), minRankedDuration, rematchCooldown,
                 Map.copyOf(thresholds), Map.copyOf(integrations),
@@ -145,6 +150,8 @@ public final class ConfigurationManager {
             int defaultTimeLimitSeconds,
             int arenaResetBlocksPerTick,
             int maxProjectilesPerArena,
+            int ffaMinimumSpawns,
+            boolean ffaAllowSpawnReuse,
             int startingRating,
             int kFactor,
             int provisionalMatches,

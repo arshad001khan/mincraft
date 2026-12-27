@@ -327,7 +327,8 @@ public final class MatchManager {
             return false;
         }
         boolean hadMatch = matchesByPlayer.remove(uuid) != null;
-        arenaByPlayer.remove(uuid);
+        ArenaManager.ArenaInstance arena = arenaByPlayer.remove(uuid);
+        if (arena != null) arena.releaseFfaSpawn(uuid);
         spawnProtectionUntil.remove(uuid);
         ffaByPlayer.remove(uuid);
         kits.clearSnapshot(uuid);
@@ -349,7 +350,8 @@ public final class MatchManager {
             return false;
         }
         MatchRecord match = ffaMatches.computeIfAbsent(profile, p -> {
-            var arenaOpt = arenas.allocate(ArenaFormat.FFA, GameMode.KITPVP, p, 2);
+            var arenaOpt = arenas.allocate(ArenaFormat.FFA, GameMode.KITPVP, p,
+                    settings.ffaMinimumSpawns());
             if (arenaOpt.isEmpty()) return null;
             ArenaManager.ArenaInstance arena = arenaOpt.get();
             ffaArenas.put(p, arena);
@@ -374,6 +376,16 @@ public final class MatchManager {
         ArenaManager.ArenaInstance arena = ffaArenas.get(profile);
         KitDefinition kit = kits.defaultKit(GameMode.KITPVP, profile).orElse(null);
         if (arena == null || kit == null) return false;
+        Optional<Location> ffaSpawn = arena.reserveFfaSpawn(uuid);
+        if (ffaSpawn.isEmpty()) {
+            Messages.send(player, settings.prefix(), "<red>KitPvP FFA arena is full.</red>");
+            if (match.participants().isEmpty()) {
+                ffaMatches.remove(profile);
+                ffaArenas.remove(profile);
+                arenas.release(arena);
+            }
+            return false;
+        }
         int teamId = ffaTeamCounter.incrementAndGet();
         ParticipantStats stats = new ParticipantStats(uuid, teamId, kit.id());
         match.participants().add(stats);
@@ -392,7 +404,7 @@ public final class MatchManager {
         kits.apply(player, kit);
         player.setHealth(20.0);
         player.setFoodLevel(20);
-        player.teleport(arena.spawn(0, 0));
+        player.teleport(ffaSpawn.get());
         spawnProtectionUntil.put(uuid, System.currentTimeMillis() + 3_000L);
         Messages.send(player, settings.prefix(),
                 "<green>KitPvP FFA (" + profile + ") — /pvpcore leave to exit.</green>");
@@ -525,13 +537,17 @@ public final class MatchManager {
     private void respawnFfaParticipant(Player victim, ParticipantStats victimStats) {
         KitDefinition kit = kits.kit(victimStats.kitId()).orElse(null);
         ArenaManager.ArenaInstance arena = arenaByPlayer.get(victim.getUniqueId());
+        UUID uuid = victim.getUniqueId();
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (!victim.isOnline() || !matchesByPlayer.containsKey(victim.getUniqueId())) return;
+            if (!victim.isOnline() || !matchesByPlayer.containsKey(uuid)) return;
             if (kit != null) kits.apply(victim, kit);
             victim.setHealth(20.0);
             victim.setFoodLevel(20);
-            if (arena != null) victim.teleport(arena.spawn(0, 0));
-            spawnProtectionUntil.put(victim.getUniqueId(), System.currentTimeMillis() + 3_000L);
+            if (arena != null) {
+                arena.ffaSpawnFor(uuid).or(() -> arena.reserveFfaSpawn(uuid))
+                        .ifPresent(victim::teleport);
+            }
+            spawnProtectionUntil.put(uuid, System.currentTimeMillis() + 3_000L);
         }, 40L);
     }
 
