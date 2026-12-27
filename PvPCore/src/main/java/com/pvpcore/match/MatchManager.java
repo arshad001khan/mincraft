@@ -12,16 +12,14 @@ import com.pvpcore.stats.StatisticsManager;
 import com.pvpcore.util.Messages;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Authoritative match lifecycle, result validation, and persistence. */
+/** Authoritative match lifecycle, result validation, and complete player-state restoration. */
 public final class MatchManager {
     private final JavaPlugin plugin;
     private final ConfigurationManager.Settings settings;
@@ -37,8 +35,7 @@ public final class MatchManager {
     private final Map<UUID, MatchRecord> matchesByPlayer = new ConcurrentHashMap<>();
     private final Map<UUID, ArenaManager.ArenaInstance> arenaByMatch = new ConcurrentHashMap<>();
     private final Map<UUID, ArenaManager.ArenaInstance> arenaByPlayer = new ConcurrentHashMap<>();
-    private final Map<UUID, ItemStack[]> inventorySnapshots = new ConcurrentHashMap<>();
-    private final Map<UUID, ItemStack[]> armorSnapshots = new ConcurrentHashMap<>();
+    private final Map<UUID, PlayerStateSnapshot> stateSnapshots = new ConcurrentHashMap<>();
     private final Map<UUID, Long> spawnProtectionUntil = new ConcurrentHashMap<>();
     private final Map<CombatProfile, MatchRecord> ffaMatches = new ConcurrentHashMap<>();
     private final Map<CombatProfile, ArenaManager.ArenaInstance> ffaArenas = new ConcurrentHashMap<>();
@@ -66,14 +63,68 @@ public final class MatchManager {
     public record ParticipantRequest(UUID uuid, int teamId, String kitId) {
     }
 
+    /** Validate queue format and participant layout before allocating any arena. */
+    public Optional<String> validateRequests(List<ParticipantRequest> requests, QueueType queueType) {
+        if (requests == null || requests.isEmpty()) {
+            return Optional.of("No participants supplied");
+        }
+        int expected = queueType.expectedParticipants();
+        if (expected > 0 && requests.size() != expected) {
+            return Optional.of(queueType + " requires exactly " + expected
+                    + " participants but received " + requests.size());
+        }
+        Set<UUID> unique = new HashSet<>();
+        for (ParticipantRequest request : requests) {
+            if (request == null || request.uuid() == null) {
+                return Optional.of("Null participant request");
+            }
+            if (!unique.add(request.uuid())) {
+                return Optional.of("Duplicate participant " + request.uuid());
+            }
+            if (queueType.format() == ArenaFormat.FFA) {
+                if (request.teamId() < 100) {
+                    return Optional.of("FFA participant requires unique team id >= 100");
+                }
+            } else if (request.teamId() != 0 && request.teamId() != 1) {
+                return Optional.of("Invalid team id " + request.teamId() + " for " + queueType);
+            }
+        }
+        if (queueType.isTeamMode()) {
+            int teamSize = queueType.teamSize() / 2;
+            long team0 = requests.stream().filter(r -> r.teamId() == 0).count();
+            long team1 = requests.stream().filter(r -> r.teamId() == 1).count();
+            if (team0 != teamSize || team1 != teamSize) {
+                return Optional.of(queueType + " requires " + teamSize
+                        + " players per team (got " + team0 + " vs " + team1 + ")");
+            }
+        }
+        return Optional.empty();
+    }
+
     public Optional<MatchRecord> startMatch(List<ParticipantRequest> requests,
                                             QueueType queueType, CombatProfile profile,
                                             boolean ranked) {
-        var arenaOpt = arenas.allocate(queueType.mode(), profile);
+        Optional<String> validationError = validateRequests(requests, queueType);
+        if (validationError.isPresent()) {
+            plugin.getLogger().warning("Refusing to start " + queueType + ": " + validationError.get());
+            return Optional.empty();
+        }
+        ArenaFormat format = queueType.format();
+        int requiredSpawns = requests.size();
+        var arenaOpt = arenas.allocate(format, queueType.mode(), profile, requiredSpawns);
         if (arenaOpt.isEmpty()) {
+            plugin.getLogger().warning("No free arena supporting " + format
+                    + " (" + requiredSpawns + " spawns) for " + queueType + "/" + profile);
             return Optional.empty();
         }
         ArenaManager.ArenaInstance arena = arenaOpt.get();
+        if (!arena.definition().supports(format)
+                || arena.definition().spawns().size() < requiredSpawns) {
+            plugin.getLogger().warning("Arena " + arena.definition().id()
+                    + " does not support " + format + " with " + requiredSpawns + " spawns");
+            arenas.release(arena);
+            return Optional.empty();
+        }
         if (integration.isCombatProfileRequired() && !integration.supportsProfile(profile)) {
             plugin.getLogger().warning("Refusing to start " + queueType + ": required combat profile "
                     + profile + " cannot be applied (OCM service/modeset unavailable)");
@@ -86,41 +137,53 @@ public final class MatchManager {
         arenaByMatch.put(match.id(), arena);
 
         Map<Integer, Integer> teamSpawnIndex = new HashMap<>();
+        Set<Location> usedSpawns = new HashSet<>();
         for (ParticipantRequest request : requests) {
             Player player = Bukkit.getPlayer(request.uuid());
-            if (player == null || !player.isOnline()) continue;
+            if (player == null || !player.isOnline()) {
+                return abortMatch(match, arena, "participant offline: " + request.uuid());
+            }
             KitDefinition kit = request.kitId() == null
                     ? kits.defaultKit(queueType.mode(), profile).orElse(null)
                     : kits.kit(request.kitId()).orElse(null);
             if (kit == null) {
                 plugin.getLogger().warning("No kit for " + queueType + "/" + profile);
-                continue;
+                return abortMatch(match, arena, "no kit available");
             }
+            int spawnIdx = teamSpawnIndex.getOrDefault(request.teamId(), 0);
+            teamSpawnIndex.put(request.teamId(), spawnIdx + 1);
+            Location spawn;
+            try {
+                spawn = arena.spawn(request.teamId(), spawnIdx);
+            } catch (IllegalArgumentException e) {
+                return abortMatch(match, arena, e.getMessage());
+            }
+            if (!usedSpawns.add(spawn)) {
+                return abortMatch(match, arena, "duplicate spawn assignment for team "
+                        + request.teamId() + " index " + spawnIdx);
+            }
+
             ParticipantStats stats = new ParticipantStats(player.getUniqueId(),
                     request.teamId(), kit.id());
             match.participants().add(stats);
             arena.participantIds().add(player.getUniqueId());
             matchesByPlayer.put(player.getUniqueId(), match);
             arenaByPlayer.put(player.getUniqueId(), arena);
+            kits.clearSnapshot(player.getUniqueId());
+            stateSnapshots.put(player.getUniqueId(), new PlayerStateSnapshot(player));
 
-            inventorySnapshots.put(player.getUniqueId(), player.getInventory().getContents().clone());
-            armorSnapshots.put(player.getUniqueId(), player.getInventory().getArmorContents().clone());
             if (!integration.applyCombatProfile(player, profile)
                     && integration.isCombatProfileRequired()) {
                 plugin.getLogger().warning("Aborting match " + match.id()
                         + ": could not apply combat profile " + profile + " to " + player.getName());
-                for (ParticipantStats prepared : match.participants()) restorePlayer(prepared.uuid());
-                arenaByMatch.remove(match.id());
-                arenas.release(arena);
-                return Optional.empty();
+                return abortMatch(match, arena, "combat profile application failed");
             }
             kits.apply(player, kit);
             player.setHealth(20.0);
             player.setFoodLevel(20);
             player.setSaturation(20.0F);
             player.setGameMode(org.bukkit.GameMode.SURVIVAL);
-            int spawnIdx = teamSpawnIndex.merge(request.teamId(), 0, Integer::sum);
-            player.teleport(arena.spawn(request.teamId(), spawnIdx));
+            player.teleport(spawn);
             if (queueType.mode() == GameMode.KITPVP) {
                 spawnProtectionUntil.put(player.getUniqueId(),
                         System.currentTimeMillis() + 3_000L);
@@ -130,15 +193,23 @@ public final class MatchManager {
                             + "s</yellow> | " + arena.definition().name()
                             + " | <aqua>" + profile + "</aqua>");
         }
-        if (match.participants().size() < 2) {
-            for (ParticipantStats p : match.participants()) restorePlayer(p.uuid());
-            arenaByMatch.remove(match.id());
-            arenas.release(arena);
-            return Optional.empty();
-        }
         matchesById.put(match.id(), match);
         runCountdown(match);
         return Optional.of(match);
+    }
+
+    /** Roll back every modified participant, all mappings, and the arena slot. */
+    private Optional<MatchRecord> abortMatch(MatchRecord match,
+                                             ArenaManager.ArenaInstance arena, String reason) {
+        plugin.getLogger().warning("Match " + match.id() + " aborted: " + reason);
+        for (ParticipantStats p : match.participants()) {
+            restorePlayer(p.uuid());
+        }
+        match.state(MatchState.CANCELLED);
+        matchesById.remove(match.id());
+        arenaByMatch.remove(match.id());
+        arenas.release(arena);
+        return Optional.empty();
     }
 
     private void runCountdown(MatchRecord match) {
@@ -249,35 +320,36 @@ public final class MatchManager {
         }
     }
 
-    private void restorePlayer(UUID uuid) {
-        matchesByPlayer.remove(uuid);
+    /** Restore the complete original player state once, on the main thread. */
+    public boolean restorePlayer(UUID uuid) {
+        if (!Bukkit.isPrimaryThread()) {
+            Bukkit.getScheduler().runTask(plugin, () -> restorePlayer(uuid));
+            return false;
+        }
+        boolean hadMatch = matchesByPlayer.remove(uuid) != null;
         arenaByPlayer.remove(uuid);
         spawnProtectionUntil.remove(uuid);
+        ffaByPlayer.remove(uuid);
+        kits.clearSnapshot(uuid);
+        PlayerStateSnapshot snapshot = stateSnapshots.remove(uuid);
         Player player = Bukkit.getPlayer(uuid);
         if (player != null) {
             integration.restoreCombatProfile(player);
+        } else {
+            integration.forgetPlayer(uuid);
         }
-        ItemStack[] inv = inventorySnapshots.remove(uuid);
-        ItemStack[] armor = armorSnapshots.remove(uuid);
-        if (player != null) {
-            if (inv != null) player.getInventory().setContents(inv);
-            if (armor != null) player.getInventory().setArmorContents(armor);
-            player.getActivePotionEffects().forEach(e -> player.removePotionEffect(e.getType()));
-            player.setHealth(20.0);
-            player.setFoodLevel(20);
-            player.teleport(Bukkit.getWorlds().getFirst().getSpawnLocation());
-        }
+        return snapshot != null && player != null && snapshot.restore(player) || hadMatch;
     }
 
     /** Join or create the persistent KitPvP FFA arena for a combat profile. */
     public boolean joinFfa(Player player, CombatProfile profile) {
-        if (matchesByPlayer.containsKey(player.getUniqueId())
-                || ffaByPlayer.containsKey(player.getUniqueId())) {
+        UUID uuid = player.getUniqueId();
+        if (matchesByPlayer.containsKey(uuid) || ffaByPlayer.containsKey(uuid)) {
             Messages.send(player, settings.prefix(), "<red>Leave your current match first.</red>");
             return false;
         }
         MatchRecord match = ffaMatches.computeIfAbsent(profile, p -> {
-            var arenaOpt = arenas.allocate(GameMode.KITPVP, p);
+            var arenaOpt = arenas.allocate(ArenaFormat.FFA, GameMode.KITPVP, p, 2);
             if (arenaOpt.isEmpty()) return null;
             ArenaManager.ArenaInstance arena = arenaOpt.get();
             ffaArenas.put(p, arena);
@@ -303,31 +375,25 @@ public final class MatchManager {
         KitDefinition kit = kits.defaultKit(GameMode.KITPVP, profile).orElse(null);
         if (arena == null || kit == null) return false;
         int teamId = ffaTeamCounter.incrementAndGet();
-        ParticipantStats stats = new ParticipantStats(player.getUniqueId(), teamId, kit.id());
+        ParticipantStats stats = new ParticipantStats(uuid, teamId, kit.id());
         match.participants().add(stats);
-        arena.participantIds().add(player.getUniqueId());
-        matchesByPlayer.put(player.getUniqueId(), match);
-        arenaByPlayer.put(player.getUniqueId(), arena);
-        ffaByPlayer.put(player.getUniqueId(), profile);
-        inventorySnapshots.put(player.getUniqueId(), player.getInventory().getContents().clone());
-        armorSnapshots.put(player.getUniqueId(), player.getInventory().getArmorContents().clone());
+        arena.participantIds().add(uuid);
+        matchesByPlayer.put(uuid, match);
+        arenaByPlayer.put(uuid, arena);
+        ffaByPlayer.put(uuid, profile);
+        kits.clearSnapshot(uuid);
+        stateSnapshots.put(uuid, new PlayerStateSnapshot(player));
         if (!integration.applyCombatProfile(player, profile)
                 && integration.isCombatProfileRequired()) {
             Messages.send(player, settings.prefix(), "<red>Required combat profile unavailable.</red>");
-            match.participants().removeIf(p -> p.uuid().equals(player.getUniqueId()));
-            arena.participantIds().remove(player.getUniqueId());
-            if (match.participants().isEmpty()) {
-                ffaMatches.remove(profile);
-                ffaArenas.remove(profile);
-                arenas.release(arena);
-            }
+            leaveFfa(player);
             return false;
         }
         kits.apply(player, kit);
         player.setHealth(20.0);
         player.setFoodLevel(20);
-        player.teleport(arena.spawn(0, match.participants().size() - 1));
-        spawnProtectionUntil.put(player.getUniqueId(), System.currentTimeMillis() + 3_000L);
+        player.teleport(arena.spawn(0, 0));
+        spawnProtectionUntil.put(uuid, System.currentTimeMillis() + 3_000L);
         Messages.send(player, settings.prefix(),
                 "<green>KitPvP FFA (" + profile + ") — /pvpcore leave to exit.</green>");
         return true;
@@ -359,6 +425,10 @@ public final class MatchManager {
         return ffaByPlayer.containsKey(uuid);
     }
 
+    public boolean isInPvPActivity(UUID uuid) {
+        return matchesByPlayer.containsKey(uuid);
+    }
+
     public Optional<MatchRecord> matchOf(UUID uuid) {
         return Optional.ofNullable(matchesByPlayer.get(uuid));
     }
@@ -376,24 +446,57 @@ public final class MatchManager {
         return until != null && until > System.currentTimeMillis();
     }
 
-    public void handleDamage(Player victim, Entity damager, double amount) {
-        MatchRecord match = matchesByPlayer.get(victim.getUniqueId());
-        if (match == null || match.state() != MatchState.ACTIVE) return;
-        ParticipantStats victimStats = match.participant(victim.getUniqueId());
-        if (victimStats == null || isSpawnProtected(victim)) return;
-        if (damager instanceof Player attacker) {
-            ParticipantStats attackerStats = match.participant(attacker.getUniqueId());
-            if (attackerStats == null || attackerStats.teamId() == victimStats.teamId()) return;
-            attackerStats.addDamageDealt(amount);
+    /**
+     * Explicit damage verdict. FFA is evaluated separately: every FFA participant
+     * is their own team, so only different participants may damage each other.
+     */
+    public DamageDecision evaluateDamage(Player victim, Player attacker) {
+        MatchRecord victimMatch = matchesByPlayer.get(victim.getUniqueId());
+        MatchRecord attackerMatch = attacker == null
+                ? null : matchesByPlayer.get(attacker.getUniqueId());
+        if (victimMatch == null) {
+            return attackerMatch == null ? DamageDecision.NOT_IN_PVP
+                    : DamageDecision.CANCEL_OUTSIDE_MATCH;
         }
-        victimStats.addDamageTaken(amount);
+        if (victimMatch.state() != MatchState.ACTIVE
+                || attackerMatch != victimMatch
+                || attackerMatch.state() != MatchState.ACTIVE) {
+            return DamageDecision.CANCEL_OUTSIDE_MATCH;
+        }
+        if (isSpawnProtected(victim)) {
+            return DamageDecision.CANCEL_SPAWN_PROTECTION;
+        }
+        ParticipantStats victimStats = victimMatch.participant(victim.getUniqueId());
+        ParticipantStats attackerStats = victimMatch.participant(attacker.getUniqueId());
+        if (victimStats == null || attackerStats == null
+                || victimStats.teamId() == attackerStats.teamId()) {
+            return DamageDecision.CANCEL_FRIENDLY_FIRE;
+        }
+        if (victimMatch.queueType() == QueueType.KITPVP_FFA
+                && !ffaByPlayer.containsKey(victim.getUniqueId())) {
+            return DamageDecision.CANCEL_OUTSIDE_MATCH;
+        }
+        return DamageDecision.ALLOW;
     }
 
-    public void handleDeath(Player victim, Player killer) {
+    /** Evaluate and, only when ALLOW, record authoritative damage statistics. */
+    public DamageDecision handleDamage(Player victim, Player attacker, double amount) {
+        DamageDecision decision = evaluateDamage(victim, attacker);
+        if (decision != DamageDecision.ALLOW) return decision;
         MatchRecord match = matchesByPlayer.get(victim.getUniqueId());
-        if (match == null || match.state() != MatchState.ACTIVE) return;
         ParticipantStats victimStats = match.participant(victim.getUniqueId());
-        if (victimStats == null) return;
+        ParticipantStats attackerStats = match.participant(attacker.getUniqueId());
+        attackerStats.addDamageDealt(amount);
+        victimStats.addDamageTaken(amount);
+        return decision;
+    }
+
+    /** Handle a PvPCore match death; returns true when the victim belongs to a match. */
+    public boolean handleDeath(Player victim, Player killer) {
+        MatchRecord match = matchesByPlayer.get(victim.getUniqueId());
+        if (match == null || match.state() != MatchState.ACTIVE) return false;
+        ParticipantStats victimStats = match.participant(victim.getUniqueId());
+        if (victimStats == null) return false;
         victimStats.deaths(victimStats.deaths() + 1);
         ParticipantStats killerStats = killer == null ? null : match.participant(killer.getUniqueId());
         if (killerStats != null && !killerStats.uuid().equals(victimStats.uuid())) {
@@ -404,28 +507,10 @@ public final class MatchManager {
             if (killerStats != null) {
                 statistics.recordKill(killerStats.uuid(), GameMode.KITPVP);
             }
-            KitDefinition kit = kits.kit(victimStats.kitId()).orElse(null);
-            ArenaManager.ArenaInstance arena = arenaByPlayer.get(victim.getUniqueId());
-            Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                if (!victim.isOnline() || !matchesByPlayer.containsKey(victim.getUniqueId())) return;
-                if (kit != null) kits.apply(victim, kit);
-                victim.setHealth(20.0);
-                victim.setFoodLevel(20);
-                if (arena != null) victim.teleport(arena.spawn(0, 0));
-                spawnProtectionUntil.put(victim.getUniqueId(), System.currentTimeMillis() + 3_000L);
-            }, 40L);
+            respawnFfaParticipant(victim, victimStats);
         } else if (match.queueType().mode() == GameMode.KITPVP
                 && match.queueType() != QueueType.KITPVP_TEAM) {
-            KitDefinition kit = kits.kit(victimStats.kitId()).orElse(null);
-            ArenaManager.ArenaInstance arena = arenaByPlayer.get(victim.getUniqueId());
-            Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                if (!victim.isOnline() || !matchesByPlayer.containsKey(victim.getUniqueId())) return;
-                if (kit != null) kits.apply(victim, kit);
-                victim.setHealth(20.0);
-                victim.setFoodLevel(20);
-                if (arena != null) victim.teleport(arena.spawn(0, 0));
-                spawnProtectionUntil.put(victim.getUniqueId(), System.currentTimeMillis() + 3_000L);
-            }, 40L);
+            respawnFfaParticipant(victim, victimStats);
         } else if (!match.hasAliveTeam(victimStats.teamId())) {
             int otherTeam = 1 - victimStats.teamId();
             if (match.hasAliveTeam(otherTeam)) {
@@ -434,6 +519,20 @@ public final class MatchManager {
                 endMatch(match, -1, "DRAW");
             }
         }
+        return true;
+    }
+
+    private void respawnFfaParticipant(Player victim, ParticipantStats victimStats) {
+        KitDefinition kit = kits.kit(victimStats.kitId()).orElse(null);
+        ArenaManager.ArenaInstance arena = arenaByPlayer.get(victim.getUniqueId());
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!victim.isOnline() || !matchesByPlayer.containsKey(victim.getUniqueId())) return;
+            if (kit != null) kits.apply(victim, kit);
+            victim.setHealth(20.0);
+            victim.setFoodLevel(20);
+            if (arena != null) victim.teleport(arena.spawn(0, 0));
+            spawnProtectionUntil.put(victim.getUniqueId(), System.currentTimeMillis() + 3_000L);
+        }, 40L);
     }
 
     public void handleQuit(Player player) {
@@ -458,10 +557,6 @@ public final class MatchManager {
             leaveFfa(player);
             return;
         }
-        endMatch(player);
-    }
-
-    public void endMatch(Player player) {
         MatchRecord match = matchesByPlayer.get(player.getUniqueId());
         if (match != null) {
             ParticipantStats p = match.participant(player.getUniqueId());
@@ -470,17 +565,23 @@ public final class MatchManager {
         }
     }
 
-    /** Safe shutdown: restore online participants and release all arenas. */
+    /** Safe shutdown: restore online participants on the main thread and clear snapshots. */
     public void shutdown() {
-        for (UUID uuid : List.copyOf(matchesByPlayer.keySet())) {
+        for (UUID uuid : List.copyOf(stateSnapshots.keySet())) {
             Player player = Bukkit.getPlayer(uuid);
             if (player != null) {
                 restorePlayer(uuid);
             } else {
+                stateSnapshots.remove(uuid);
                 integration.forgetPlayer(uuid);
+                kits.clearSnapshot(uuid);
             }
         }
         matchesById.clear();
+        matchesByPlayer.clear();
+        arenaByMatch.clear();
+        arenaByPlayer.clear();
+        spawnProtectionUntil.clear();
         ffaMatches.clear();
         ffaArenas.clear();
         ffaByPlayer.clear();

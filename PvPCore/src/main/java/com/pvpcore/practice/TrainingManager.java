@@ -56,7 +56,7 @@ public final class TrainingManager {
             Messages.send(player, settings.prefix(), "<red>Leave training first.</red>");
             return false;
         }
-        var arenaOpt = arenas.allocate(GameMode.PRACTICE, profile);
+        var arenaOpt = arenas.allocate(ArenaFormat.TRAINING, GameMode.PRACTICE, profile, 1);
         if (arenaOpt.isEmpty()) {
             Messages.send(player, settings.prefix(), "<red>No free training arena for this combat style.</red>");
             return false;

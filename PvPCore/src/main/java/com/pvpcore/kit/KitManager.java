@@ -386,9 +386,14 @@ public final class KitManager {
         player.updateInventory();
     }
 
-    public void forgetPlayer(UUID uuid) {
+    /** Discard a kit-level snapshot when MatchManager owns full player-state restoration. */
+    public void clearSnapshot(UUID uuid) {
         snapshots.remove(uuid);
         activeKitByPlayer.remove(uuid);
+    }
+
+    public void forgetPlayer(UUID uuid) {
+        clearSnapshot(uuid);
         cooldowns.remove(uuid);
     }
 

@@ -41,7 +41,6 @@ public final class PlayerLifecycleListener implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         var uuid = event.getPlayer().getUniqueId();
         integration.forgetPlayer(uuid);
-        kits.remove(event.getPlayer());
         kits.forgetPlayer(uuid);
         players.handleQuit(event.getPlayer());
     }

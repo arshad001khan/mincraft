@@ -4,6 +4,7 @@ import com.pvpcore.arena.ArenaManager;
 import com.pvpcore.config.ConfigurationManager;
 import com.pvpcore.match.MatchManager;
 import com.pvpcore.matchmaking.MatchmakingManager;
+import com.pvpcore.match.DamageDecision;
 import com.pvpcore.party.PartyManager;
 import com.pvpcore.practice.TrainingManager;
 import org.bukkit.NamespacedKey;
@@ -24,11 +25,14 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.projectiles.ProjectileSource;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Enforces match isolation, arena diff capture (including explosions), and entity caps. */
 public final class MatchListener implements Listener {
@@ -38,6 +42,7 @@ public final class MatchListener implements Listener {
     private final MatchmakingManager matchmaking;
     private final PartyManager parties;
     private final TrainingManager training;
+    private final Set<UUID> handledDeaths = ConcurrentHashMap.newKeySet();
 
     public MatchListener(org.bukkit.plugin.java.JavaPlugin plugin,
                          ConfigurationManager.Settings settings,
@@ -62,14 +67,13 @@ public final class MatchListener implements Listener {
             return;
         }
         if (!(event.getEntity() instanceof Player victim)) return;
-        if (matches.matchOf(victim.getUniqueId()).isEmpty()) return;
+        // Direct player attacks, projectiles, and owner-attributed end crystals.
         Player attacker = resolveAttacker(event.getDamager());
-        if (attacker == null) {
-            // Unattributed environmental/mob damage is ignored for PvP fairness.
-            event.setCancelled(true);
-            return;
+        DamageDecision decision = matches.evaluateDamage(victim, attacker);
+        if (decision == DamageDecision.NOT_IN_PVP) {
+            return; // Never interfere with vanilla damage outside PvPCore.
         }
-        if (matches.matchOf(attacker.getUniqueId()).isEmpty()) {
+        if (decision != DamageDecision.ALLOW) {
             event.setCancelled(true);
             return;
         }
@@ -79,11 +83,20 @@ public final class MatchListener implements Listener {
     @EventHandler
     public void onDeath(PlayerDeathEvent event) {
         Player victim = event.getEntity();
+        UUID uuid = victim.getUniqueId();
+        if (!matches.isInPvPActivity(uuid) || !handledDeaths.add(uuid)) {
+            return; // Preserve vanilla death behaviour outside PvPCore; handle once per death.
+        }
         event.setKeepInventory(true);
         event.setKeepLevel(true);
         event.setDroppedExp(0);
         event.deathMessage(null);
         matches.handleDeath(victim, victim.getKiller());
+    }
+
+    @EventHandler
+    public void onRespawn(PlayerRespawnEvent event) {
+        handledDeaths.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -152,6 +165,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
+        handledDeaths.remove(event.getPlayer().getUniqueId());
         matchmaking.leaveQueue(event.getPlayer().getUniqueId());
         if (training.isTraining(event.getPlayer().getUniqueId())) {
             training.stop(event.getPlayer());
