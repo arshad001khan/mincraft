@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Logger;
 
@@ -20,12 +21,17 @@ class RankingManagerTest {
     Path tempDir;
 
     private ConfigurationManager.Settings settings(int minDurationSeconds) {
+        return testSettings(minDurationSeconds, "MEAN");
+    }
+
+    static ConfigurationManager.Settings testSettings(int minDurationSeconds, String teamMode) {
         return new ConfigurationManager.Settings(
-                "test.db", 2, 128, 5, 300,
-                1000, 32, 10, 64, "MEAN", minDurationSeconds, 120,
+                "test.db", 2, 128, 5, 300, 250, 96, 2, false,
+                1000, 32, 10, 64, teamMode, minDurationSeconds, 120,
                 Map.of("BRONZE", 0, "SILVER", 800, "GOLD", 1000,
                         "PLATINUM", 1200, "DIAMOND", 1400, "MASTER", 1600),
-                Map.of(), "[PvPCore] ");
+                Map.of(), true, false,
+                Map.of("MODERN_1_9", "new", "LEGACY_1_8", "old"), "[PvPCore] ");
     }
 
     private final java.util.List<DatabaseManager> opened = new java.util.ArrayList<>();
@@ -47,7 +53,9 @@ class RankingManagerTest {
     private MatchRecord match(QueueType queue, UUID a, UUID b, int durationTicks, int winnerSide) {
         ArenaDefinition arena = new ArenaDefinition("test", "Test", GameMode.DUELS,
                 CombatProfile.MODERN_1_9, "world", 0, 0, 0, 10, 10, 10,
-                List.of(new SpawnPoint("world", 1, 2, 3, 0, 0)), "DIFF_LOG", true);
+                List.of(new SpawnPoint("world", 1, 2, 3, 0, 0),
+                        new SpawnPoint("world", 9, 2, 3, 0, 0)),
+                Set.of(ArenaFormat.ONE_V_ONE), "DIFF_LOG", true);
         MatchRecord record = new MatchRecord(queue, CombatProfile.MODERN_1_9, arena, true);
         record.state(MatchState.ACTIVE);
         record.startedAt(System.currentTimeMillis() - durationTicks * 50L);
@@ -85,9 +93,7 @@ class RankingManagerTest {
                 new RatingSnapshot(a, QueueType.DUELS_2V2, 1200, 1200, 20, Tier.PLATINUM, 0),
                 new RatingSnapshot(b, QueueType.DUELS_2V2, 1400, 1400, 20, Tier.DIAMOND, 0));
         assertEquals(1300, manager(0).teamRating(members));
-        ConfigurationManager.Settings sumSettings = new ConfigurationManager.Settings(
-                "test.db", 2, 128, 5, 300, 1000, 32, 10, 64, "SUM", 0, 120,
-                settings(0).tierThresholds(), Map.of(), "");
+        ConfigurationManager.Settings sumSettings = testSettings(0, "SUM");
         DatabaseManager db = new DatabaseManager(Logger.getLogger("PvPCoreTest"),
                 tempDir, "sum-" + UUID.randomUUID() + ".db", 2, 128);
         db.start();

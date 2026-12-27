@@ -56,17 +56,27 @@ public final class TrainingManager {
             Messages.send(player, settings.prefix(), "<red>Leave training first.</red>");
             return false;
         }
-        var arenaOpt = arenas.allocate(GameMode.PRACTICE, profile);
+        var arenaOpt = arenas.allocate(ArenaFormat.TRAINING, GameMode.PRACTICE, profile, 1);
         if (arenaOpt.isEmpty()) {
             Messages.send(player, settings.prefix(), "<red>No free training arena for this combat style.</red>");
             return false;
         }
         ArenaManager.ArenaInstance arena = arenaOpt.get();
+        if (integration.isCombatProfileRequired() && !integration.supportsProfile(profile)) {
+            Messages.send(player, settings.prefix(), "<red>Required combat profile unavailable.</red>");
+            arenas.release(arena);
+            return false;
+        }
         arenasByPlayer.put(player.getUniqueId(), arena);
         inventories.put(player.getUniqueId(), player.getInventory().getContents().clone());
-        integration.applyCombatProfile(player, profile);
+        if (!integration.applyCombatProfile(player, profile)
+                && integration.isCombatProfileRequired()) {
+            Messages.send(player, settings.prefix(), "<red>Required combat profile unavailable.</red>");
+            stop(player);
+            return false;
+        }
         kits.defaultKit(GameMode.PRACTICE, profile).ifPresent(kit -> kits.apply(player, kit));
-        player.teleport(arena.spawn(0, 0));
+        player.teleport(arena.definition().spawns().getFirst().toLocation());
         hits.put(player.getUniqueId(), 0);
         spawnTarget(player, arena, type);
         Messages.send(player, settings.prefix(),

@@ -17,10 +17,24 @@ public final class StatisticsManager {
         this.repository = repository;
     }
 
+    /** Cache-only lookup: never performs SQL on the calling (main) thread. */
     public PlayerStatRecord stats(UUID uuid, GameMode mode) {
-        return cache.computeIfAbsent(uuid, ignored -> new ConcurrentHashMap<>())
-                .computeIfAbsent(mode, m -> repository.loadStats(uuid, m)
-                        .orElseGet(() -> PlayerStatRecord.empty(m)));
+        Map<GameMode, PlayerStatRecord> byMode = cache.get(uuid);
+        return byMode == null
+                ? PlayerStatRecord.empty(mode)
+                : byMode.getOrDefault(mode, PlayerStatRecord.empty(mode));
+    }
+
+    /** Async preload for online players. */
+    public void loadAsync(UUID uuid, GameMode... modes) {
+        repository.db().runAsync(() -> {
+            Map<GameMode, PlayerStatRecord> byMode =
+                    cache.computeIfAbsent(uuid, ignored -> new ConcurrentHashMap<>());
+            for (GameMode mode : modes) {
+                byMode.put(mode, repository.loadStats(uuid, mode)
+                        .orElseGet(() -> PlayerStatRecord.empty(mode)));
+            }
+        }).exceptionally(error -> null);
     }
 
     public Optional<PlayerStatRecord> cached(UUID uuid, GameMode mode) {

@@ -1,10 +1,15 @@
 package com.pvpcore.listener;
 
 import com.pvpcore.arena.ArenaManager;
+import com.pvpcore.config.ConfigurationManager;
 import com.pvpcore.match.MatchManager;
 import com.pvpcore.matchmaking.MatchmakingManager;
+import com.pvpcore.match.DamageDecision;
 import com.pvpcore.party.PartyManager;
 import com.pvpcore.practice.TrainingManager;
+import org.bukkit.NamespacedKey;
+import org.bukkit.block.Block;
+import org.bukkit.entity.EnderCrystal;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -14,25 +19,37 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.projectiles.ProjectileSource;
 
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Enforces match isolation, arena diff capture, and entity caps. */
+/** Enforces match isolation, arena diff capture (including explosions), and entity caps. */
 public final class MatchListener implements Listener {
-    private static final int MAX_PROJECTILES_PER_ARENA = 96;
-
+    private final NamespacedKey crystalOwnerKey;
+    private final ConfigurationManager.Settings settings;
     private final MatchManager matches;
     private final MatchmakingManager matchmaking;
     private final PartyManager parties;
     private final TrainingManager training;
+    private final Set<UUID> handledDeaths = ConcurrentHashMap.newKeySet();
 
-    public MatchListener(MatchManager matches, MatchmakingManager matchmaking,
+    public MatchListener(org.bukkit.plugin.java.JavaPlugin plugin,
+                         ConfigurationManager.Settings settings,
+                         MatchManager matches, MatchmakingManager matchmaking,
                          PartyManager parties, TrainingManager training) {
+        this.crystalOwnerKey = new NamespacedKey(plugin, "crystal_owner");
+        this.settings = settings;
         this.matches = matches;
         this.matchmaking = matchmaking;
         this.parties = parties;
@@ -50,14 +67,13 @@ public final class MatchListener implements Listener {
             return;
         }
         if (!(event.getEntity() instanceof Player victim)) return;
-        if (matches.matchOf(victim.getUniqueId()).isEmpty()) return;
+        // Direct player attacks, projectiles, and owner-attributed end crystals.
         Player attacker = resolveAttacker(event.getDamager());
-        if (attacker == null) {
-            // Environmental/mob damage inside a match is ignored for PvP fairness
-            event.setCancelled(true);
-            return;
+        DamageDecision decision = matches.evaluateDamage(victim, attacker);
+        if (decision == DamageDecision.NOT_IN_PVP) {
+            return; // Never interfere with vanilla damage outside PvPCore.
         }
-        if (matches.matchOf(attacker.getUniqueId()).isEmpty()) {
+        if (decision != DamageDecision.ALLOW) {
             event.setCancelled(true);
             return;
         }
@@ -67,11 +83,20 @@ public final class MatchListener implements Listener {
     @EventHandler
     public void onDeath(PlayerDeathEvent event) {
         Player victim = event.getEntity();
+        UUID uuid = victim.getUniqueId();
+        if (!matches.isInPvPActivity(uuid) || !handledDeaths.add(uuid)) {
+            return; // Preserve vanilla death behaviour outside PvPCore; handle once per death.
+        }
         event.setKeepInventory(true);
         event.setKeepLevel(true);
         event.setDroppedExp(0);
         event.deathMessage(null);
         matches.handleDeath(victim, victim.getKiller());
+    }
+
+    @EventHandler
+    public void onRespawn(PlayerRespawnEvent event) {
+        handledDeaths.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -84,17 +109,36 @@ public final class MatchListener implements Listener {
         handleBlockMutation(event.getPlayer(), event.getBlock(), event);
     }
 
-    private void handleBlockMutation(Player player, org.bukkit.block.Block block,
+    private void handleBlockMutation(Player player, Block block,
                                      org.bukkit.event.Cancellable event) {
         Optional<ArenaManager.ArenaInstance> arena = matches.arenaForPlayer(player.getUniqueId());
-        if (arena.isEmpty()) {
-            return; // Outside matches: normal world rules apply
-        }
+        if (arena.isEmpty()) return;
         if (arena.get().contains(block.getLocation())) {
             arena.get().recordBlockChange(block);
         } else {
-            event.setCancelled(true); // Cross-arena block edits are denied
+            event.setCancelled(true);
         }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onExplode(EntityExplodeEvent event) {
+        for (ArenaManager.ArenaInstance arena : matches.activeArenas()) {
+            if (arena.contains(event.getLocation())) {
+                for (Block block : event.blockList()) {
+                    arena.recordBlockChange(block.getLocation(), block.getBlockData());
+                }
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityPlace(EntityPlaceEvent event) {
+        if (!(event.getEntity() instanceof EnderCrystal)) return;
+        Player player = event.getPlayer();
+        if (matches.matchOf(player.getUniqueId()).isEmpty()) return;
+        event.getEntity().getPersistentDataContainer()
+                .set(crystalOwnerKey, PersistentDataType.STRING, player.getUniqueId().toString());
     }
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
@@ -114,13 +158,14 @@ public final class MatchListener implements Listener {
         long count = event.getEntity().getWorld().getEntities().stream()
                 .filter(e -> e instanceof Projectile && arena.get().contains(e.getLocation()))
                 .count();
-        if (count >= MAX_PROJECTILES_PER_ARENA) {
+        if (count >= settings.maxProjectilesPerArena()) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
+        handledDeaths.remove(event.getPlayer().getUniqueId());
         matchmaking.leaveQueue(event.getPlayer().getUniqueId());
         if (training.isTraining(event.getPlayer().getUniqueId())) {
             training.stop(event.getPlayer());
@@ -129,12 +174,30 @@ public final class MatchListener implements Listener {
         parties.leave(event.getPlayer().getUniqueId());
     }
 
-    private static Player resolveAttacker(Entity damager) {
+    private Player resolveAttacker(Entity damager) {
         if (damager instanceof Player player) return player;
+        if (damager instanceof EnderCrystal crystal) {
+            String owner = crystal.getPersistentDataContainer()
+                    .get(crystalOwnerKey, PersistentDataType.STRING);
+            if (owner != null) {
+                try {
+                    return BukkitHolder.player(UUID.fromString(owner));
+                } catch (IllegalArgumentException ignored) {
+                    return null;
+                }
+            }
+            return null;
+        }
         if (damager instanceof Projectile projectile) {
             ProjectileSource source = projectile.getShooter();
             if (source instanceof Player player) return player;
         }
         return null;
+    }
+
+    private static final class BukkitHolder {
+        static Player player(UUID uuid) {
+            return org.bukkit.Bukkit.getPlayer(uuid);
+        }
     }
 }
