@@ -1,6 +1,7 @@
 package com.pvpcore;
 
 import com.pvpcore.arena.ArenaManager;
+import com.pvpcore.command.PvPAdminCommand;
 import com.pvpcore.command.PvPCoreCommand;
 import com.pvpcore.config.ConfigurationManager;
 import com.pvpcore.database.DatabaseManager;
@@ -52,25 +53,21 @@ public final class PvPCorePlugin extends JavaPlugin {
             this.ranking = new RankingManager(repository, settings);
             this.statistics = new StatisticsManager(repository);
             this.leaderboards = new LeaderboardManager(this, repository);
-            this.arenas = new ArenaManager(this, database);
-            this.kits = new KitManager(this, database);
+            this.arenas = new ArenaManager(this, database, settings);
+            this.kits = new KitManager(this, database, settings);
             this.parties = new PartyManager();
             this.matches = new MatchManager(this, settings, arenas, kits, integration,
                     ranking, statistics, leaderboards, repository);
             this.matchmaking = new MatchmakingManager(this, settings, matches, parties, ranking);
             this.training = new TrainingManager(this, settings, arenas, kits, integration);
 
-            getServer().getPluginManager().registerEvents(new PlayerLifecycleListener(players), this);
             getServer().getPluginManager().registerEvents(
-                    new MatchListener(matches, matchmaking, parties, training), this);
+                    new PlayerLifecycleListener(players, ranking, statistics, integration, kits), this);
+            getServer().getPluginManager().registerEvents(
+                    new MatchListener(this, settings, matches, matchmaking, parties, training), this);
 
-            var command = new PvPCoreCommand(this);
-            var pluginCommand = getCommand("pvpcore");
-            if (pluginCommand == null) {
-                throw new IllegalStateException("plugin.yml is missing the pvpcore command");
-            }
-            pluginCommand.setExecutor(command);
-            pluginCommand.setTabCompleter(command);
+            registerCommand("pvpcore", new PvPCoreCommand(this));
+            registerCommand("pvp", new PvPAdminCommand(this));
 
             getLogger().info("PvPCore " + getPluginMeta().getVersion() + " enabled ("
                     + arenas.definitions().size() + " arenas, " + kits.kits().size() + " kits)");
@@ -81,11 +78,22 @@ public final class PvPCorePlugin extends JavaPlugin {
         }
     }
 
+    private void registerCommand(String name, org.bukkit.command.CommandExecutor executor) {
+        var pluginCommand = getCommand(name);
+        if (pluginCommand == null) {
+            throw new IllegalStateException("plugin.yml is missing the " + name + " command");
+        }
+        pluginCommand.setExecutor(executor);
+        if (executor instanceof org.bukkit.command.TabCompleter completer) {
+            pluginCommand.setTabCompleter(completer);
+        }
+    }
+
     @Override
     public void onDisable() {
-        if (database != null) {
-            database.shutdown();
-        }
+        if (matches != null) matches.shutdown();
+        if (arenas != null) arenas.releaseAllOnShutdown();
+        if (database != null) database.shutdown();
         getLogger().info("PvPCore disabled");
     }
 

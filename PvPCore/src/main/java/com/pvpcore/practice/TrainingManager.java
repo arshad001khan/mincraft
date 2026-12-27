@@ -62,9 +62,19 @@ public final class TrainingManager {
             return false;
         }
         ArenaManager.ArenaInstance arena = arenaOpt.get();
+        if (integration.isCombatProfileRequired() && !integration.supportsProfile(profile)) {
+            Messages.send(player, settings.prefix(), "<red>Required combat profile unavailable.</red>");
+            arenas.release(arena);
+            return false;
+        }
         arenasByPlayer.put(player.getUniqueId(), arena);
         inventories.put(player.getUniqueId(), player.getInventory().getContents().clone());
-        integration.applyCombatProfile(player, profile);
+        if (!integration.applyCombatProfile(player, profile)
+                && integration.isCombatProfileRequired()) {
+            Messages.send(player, settings.prefix(), "<red>Required combat profile unavailable.</red>");
+            stop(player);
+            return false;
+        }
         kits.defaultKit(GameMode.PRACTICE, profile).ifPresent(kit -> kits.apply(player, kit));
         player.teleport(arena.spawn(0, 0));
         hits.put(player.getUniqueId(), 0);

@@ -74,6 +74,12 @@ public final class MatchManager {
             return Optional.empty();
         }
         ArenaManager.ArenaInstance arena = arenaOpt.get();
+        if (integration.isCombatProfileRequired() && !integration.supportsProfile(profile)) {
+            plugin.getLogger().warning("Refusing to start " + queueType + ": required combat profile "
+                    + profile + " cannot be applied (OCM service/modeset unavailable)");
+            arenas.release(arena);
+            return Optional.empty();
+        }
         MatchRecord match = new MatchRecord(queueType, profile, arena.definition(), ranked);
         match.state(MatchState.COUNTDOWN);
         arena.matchId(match.id());
@@ -99,7 +105,15 @@ public final class MatchManager {
 
             inventorySnapshots.put(player.getUniqueId(), player.getInventory().getContents().clone());
             armorSnapshots.put(player.getUniqueId(), player.getInventory().getArmorContents().clone());
-            integration.applyCombatProfile(player, profile);
+            if (!integration.applyCombatProfile(player, profile)
+                    && integration.isCombatProfileRequired()) {
+                plugin.getLogger().warning("Aborting match " + match.id()
+                        + ": could not apply combat profile " + profile + " to " + player.getName());
+                for (ParticipantStats prepared : match.participants()) restorePlayer(prepared.uuid());
+                arenaByMatch.remove(match.id());
+                arenas.release(arena);
+                return Optional.empty();
+            }
             kits.apply(player, kit);
             player.setHealth(20.0);
             player.setFoodLevel(20);
@@ -209,7 +223,7 @@ public final class MatchManager {
         statistics.applyMatch(match);
         repository.saveMatch(match);
         if (match.queueType().ranked()) {
-            leaderboards.refreshNow();
+            leaderboards.refreshAsync();
         }
 
         for (ParticipantStats p : match.participants()) {
@@ -276,6 +290,15 @@ public final class MatchManager {
             Messages.send(player, settings.prefix(), "<red>No free KitPvP arena for this combat style.</red>");
             return false;
         }
+        if (integration.isCombatProfileRequired() && !integration.supportsProfile(profile)) {
+            Messages.send(player, settings.prefix(), "<red>Required combat profile unavailable.</red>");
+            if (match.participants().isEmpty()) {
+                ffaMatches.remove(profile);
+                ArenaManager.ArenaInstance empty = ffaArenas.remove(profile);
+                if (empty != null) arenas.release(empty);
+            }
+            return false;
+        }
         ArenaManager.ArenaInstance arena = ffaArenas.get(profile);
         KitDefinition kit = kits.defaultKit(GameMode.KITPVP, profile).orElse(null);
         if (arena == null || kit == null) return false;
@@ -288,7 +311,18 @@ public final class MatchManager {
         ffaByPlayer.put(player.getUniqueId(), profile);
         inventorySnapshots.put(player.getUniqueId(), player.getInventory().getContents().clone());
         armorSnapshots.put(player.getUniqueId(), player.getInventory().getArmorContents().clone());
-        integration.applyCombatProfile(player, profile);
+        if (!integration.applyCombatProfile(player, profile)
+                && integration.isCombatProfileRequired()) {
+            Messages.send(player, settings.prefix(), "<red>Required combat profile unavailable.</red>");
+            match.participants().removeIf(p -> p.uuid().equals(player.getUniqueId()));
+            arena.participantIds().remove(player.getUniqueId());
+            if (match.participants().isEmpty()) {
+                ffaMatches.remove(profile);
+                ffaArenas.remove(profile);
+                arenas.release(arena);
+            }
+            return false;
+        }
         kits.apply(player, kit);
         player.setHealth(20.0);
         player.setFoodLevel(20);
@@ -331,6 +365,10 @@ public final class MatchManager {
 
     public Optional<ArenaManager.ArenaInstance> arenaForPlayer(UUID uuid) {
         return Optional.ofNullable(arenaByPlayer.get(uuid));
+    }
+
+    public java.util.Collection<ArenaManager.ArenaInstance> activeArenas() {
+        return java.util.Set.copyOf(arenaByPlayer.values());
     }
 
     public boolean isSpawnProtected(Player player) {
@@ -430,6 +468,22 @@ public final class MatchManager {
             int otherTeam = p == null ? -1 : 1 - p.teamId();
             endMatch(match, otherTeam, "FORFEIT");
         }
+    }
+
+    /** Safe shutdown: restore online participants and release all arenas. */
+    public void shutdown() {
+        for (UUID uuid : List.copyOf(matchesByPlayer.keySet())) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null) {
+                restorePlayer(uuid);
+            } else {
+                integration.forgetPlayer(uuid);
+            }
+        }
+        matchesById.clear();
+        ffaMatches.clear();
+        ffaArenas.clear();
+        ffaByPlayer.clear();
     }
 
     public int activeMatchCount() {

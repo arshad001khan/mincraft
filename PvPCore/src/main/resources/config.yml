@@ -1,5 +1,6 @@
-# PvPCore configuration (Stage 3 foundation)
-config-version: 1
+# PvPCore configuration — Paper 1.21.11 / Java 21
+# Every option is documented in CONFIGURATION.md.
+config-version: 2
 
 messages:
   prefix: "<gold>[PvPCore]</gold> "
@@ -13,9 +14,12 @@ database:
 match:
   countdown-seconds: 5
   default-time-limit-seconds: 300
+  # Number of block-state changes restored per server tick
+  arena-reset-blocks-per-tick: 250
+  # Maximum active projectiles (including end crystals' explosions' entities) per arena
+  max-projectiles-per-arena: 96
 
 rating:
-  # Configurable ELO parameters (used by RankingManager in later stages)
   starting-rating: 1000
   k-factor: 32
   provisional-matches: 10
@@ -32,11 +36,22 @@ rating:
     MASTER: 1600
 
 integration:
-  old-combat-mechanics: true
-  grim-ac: true
-  luck-perms: true
-  placeholder-api: false
-  # Must match modesets defined in OldCombatMechanics config.yml
-  ocm-modesets:
-    LEGACY_1_8: "old"
-    MODERN_1_9: "new"
+  old-combat-mechanics:
+    enabled: true
+    # If true, a match MUST NOT start when the required combat profile cannot be applied.
+    required: true
+    # Modeset names must match OldCombatMechanics config.yml exactly.
+    modesets:
+      MODERN_1_9: "new"
+      LEGACY_1_8: "old"
+  grim-ac:
+    enabled: true
+    # Compatibility with OCM 2.9.0 on Paper 1.21.11 is not yet verified by live testing.
+    # Never configure bypass permissions or disable GrimAC globally.
+    auto-void-ratings: false
+  luck-perms:
+    enabled: true
+  placeholder-api:
+    enabled: false
+  # Legacy (1.8-style) Crystal PvP is disabled until independently verified.
+  legacy-crystal-enabled: false

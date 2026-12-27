@@ -4,6 +4,13 @@ main: com.pvpcore.PvPCorePlugin
 api-version: '1.21'
 description: Competitive PvP core plugin for Paper 1.21.11
 author: arshad001khan
+softdepend: [OldCombatMechanics, GrimAC, LuckPerms, PlaceholderAPI]
+
+commands:
+  pvpcore:
+    description: Main PvPCore gameplay command
+  pvp:
+    description: Arena and kit inspection commands
 
 permissions:
   pvpcore.admin:
@@ -35,4 +42,46 @@ permissions:
     default: true
   pvpcore.leave:
     description: Forfeit or leave the current match
+    default: true
+  pvpcore.arena.view:
+    description: List and inspect arenas
+    default: true
+  pvpcore.arena.admin.validate:
+    description: Validate arena configuration
+    default: op
+  pvpcore.arena.admin.reload:
+    description: Reload arenas.yml
+    default: op
+  pvpcore.kit.view:
+    description: List and inspect kits
+    default: true
+  pvpcore.kit.admin.reload:
+    description: Reload kits.yml
+    default: op
+  pvpcore.kit.classic:
+    description: Use Classic PvP kit
+    default: true
+  pvpcore.kit.sword:
+    description: Use Sword PvP kit
+    default: true
+  pvpcore.kit.axe:
+    description: Use Axe PvP kit
+    default: true
+  pvpcore.kit.crystal:
+    description: Use Crystal PvP kit
+    default: op
+  pvpcore.kit.uhc:
+    description: Use UHC kit
+    default: op
+  pvpcore.kit.nodebuff:
+    description: Use NoDebuff kit
+    default: op
+  pvpcore.kit.combo:
+    description: Use Combo kit
+    default: true
+  pvpcore.kit.boxing:
+    description: Use Boxing kit
+    default: true
+  pvpcore.kit.sumo:
+    description: Use Sumo kit
     default: true

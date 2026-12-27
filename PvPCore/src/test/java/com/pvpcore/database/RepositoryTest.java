@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Logger;
 
@@ -34,7 +35,9 @@ class RepositoryTest {
 
             ArenaDefinition arena = new ArenaDefinition("a1", "Arena 1", GameMode.DUELS,
                     CombatProfile.LEGACY_1_8, "world", 0, 0, 0, 10, 10, 10,
-                    List.of(new SpawnPoint("world", 1, 2, 3, 0, 0)), "DIFF_LOG", true);
+                    List.of(new SpawnPoint("world", 1, 2, 3, 0, 0),
+                            new SpawnPoint("world", 9, 2, 3, 0, 0)),
+                    Set.of(ArenaFormat.ONE_V_ONE), "DIFF_LOG", true);
             MatchRecord match = new MatchRecord(QueueType.DUELS_1V1, CombatProfile.LEGACY_1_8, arena, true);
             match.state(MatchState.ENDED);
             match.startedAt(1000L);

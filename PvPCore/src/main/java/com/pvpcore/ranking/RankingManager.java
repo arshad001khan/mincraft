@@ -47,20 +47,24 @@ public final class RankingManager {
         return Tier.fromRating(rating, settings.tierThresholds());
     }
 
-    /** Load on any thread; results are cached for fast match setup. */
+    /** Cache-only lookup: never performs SQL on the calling (main) thread. */
     public RatingSnapshot snapshot(UUID uuid, QueueType queue) {
         Map<UUID, RatingSnapshot> byQueue = cache.computeIfAbsent(queue, ignored -> new ConcurrentHashMap<>());
-        return byQueue.computeIfAbsent(uuid, id -> repository.loadRating(id, queue).orElseGet(
-                () -> new RatingSnapshot(id, queue, settings.startingRating(),
-                        settings.startingRating(), 0,
-                        tierFor(settings.startingRating()), System.currentTimeMillis())));
+        return byQueue.getOrDefault(uuid, new RatingSnapshot(uuid, queue, settings.startingRating(),
+                settings.startingRating(), 0,
+                tierFor(settings.startingRating()), System.currentTimeMillis()));
     }
 
-    /** Optional async preload for online players. */
+    /** Async preload for online players so main-thread match setup hits the cache. */
     public void preload(UUID uuid) {
         repository.db().runAsync(() -> {
             for (QueueType ranked : QueueType.values()) {
-                if (ranked.ranked()) snapshot(uuid, ranked);
+                if (!ranked.ranked()) continue;
+                RatingSnapshot loaded = repository.loadRating(uuid, ranked)
+                        .orElseGet(() -> new RatingSnapshot(uuid, ranked, settings.startingRating(),
+                                settings.startingRating(), 0,
+                                tierFor(settings.startingRating()), System.currentTimeMillis()));
+                cache.computeIfAbsent(ranked, ignored -> new ConcurrentHashMap<>()).put(uuid, loaded);
             }
         }).exceptionally(error -> null);
     }
